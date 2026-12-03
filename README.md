@@ -31,7 +31,35 @@ Built in a Kaggle notebook (Tesla T4 GPU).
 Experiments that did not help (dropped): cosine similarity of frozen embeddings (C), MLP dropout 0.3 (D), learning rate 5e-4 (E), 10-minute time of day (G2), hour of each history item (I), a deeper Transformer with cross layers (J), item-ID dropout with lr decay (K), an even larger item representation (M), and dropout 0.25 on a later variant (Q).
 
 Gains came mostly from better inputs: removing the user table, recency, time of day, history order, a larger item representation and popularity counts. Regularization tricks lost whenever the model was not clearly overfitting. Run-to-run noise is about ±0.0005 AUC, and all numbers use a single seed (42).
+## Pipeline
 
+```mermaid
+flowchart TD
+    A[4 files: train, valid, test_unlabeled, item_info] --> B[1. Load and convert to arrays + item lookup tables]
+    B --> C[2.1 Move data to GPU, batch generator]
+    C --> D1[2.2 Time-gap buckets, fitted on train]
+    C --> D2[2.2 Hour and weekday]
+    C --> D3[2.2 Item popularity counts, no labels]
+    C --> D4[2.2 Repeat flag]
+    D1 --> E[2.3 Model DIN_N]
+    D2 --> E
+    D3 --> E
+    D4 --> E
+    E --> F[2.4 Training: BCE, fp16, early stopping on valid AUC]
+    F --> G[Best epoch kept]
+    G --> H[3.1 Predict click probability on test]
+    H --> I[3.2 prediction.csv in prediction.zip]
+```
+
+| Step | Description | Output |
+|---|---|---|
+| 1. Load and prepare | Download the 4 files, check shapes and ID ranges, convert to numpy arrays. Build the item lookup tables (row index = `item_id`, row 0 = padding): tags (91,718 x 5) and frozen embeddings (91,718 x 128) | `tr`, `va`, `te`, `item_tags`, `item_emb` |
+| 2.1 GPU data | Move all arrays and lookup tables to the GPU, build a batch generator | `tr_g`, `va_g`, `te_g` |
+| 2.2 Extra features | Time-gap buckets (33 quantile buckets fitted on train), hour and weekday, item popularity counts, repeat flag | extra columns in `tr_g`, `va_g`, `te_g` |
+| 2.3 Model | Item representation, Transformer history encoder, DIN attention, MLP (see Architecture) | `DIN_N` |
+| 2.4 Training | Adam lr 1e-3, batch 4096, fp16, early stopping on valid AUC (patience 3), best epoch kept | trained model, best valid AUC |
+| 3.1 Prediction | Click probability for each of the 343,025 test rows, in the original order | `test_probs` |
+| 3.2 Submission | Write `ID,Task1&2` and zip it | `prediction.zip` |
 ## Architecture
 
 ```mermaid
